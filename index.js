@@ -2,6 +2,10 @@ const { Client, GatewayIntentBits, Collection, PermissionFlagsBits } = require('
 const fs = require('fs');
 const path = require('path');
 
+// Ensure data directory exists before anything else
+const DATA_DIR = path.join(__dirname, 'data');
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -20,12 +24,12 @@ client.cooldowns = new Collection();
 
 // Data helpers
 function loadJSON(file) {
-  const p = path.join(__dirname, 'data', file);
+  const p = path.join(DATA_DIR, file);
   if (!fs.existsSync(p)) { fs.writeFileSync(p, '{}'); return {}; }
   try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return {}; }
 }
 function saveJSON(file, data) {
-  fs.writeFileSync(path.join(__dirname, 'data', file), JSON.stringify(data, null, 2));
+  fs.writeFileSync(path.join(DATA_DIR, file), JSON.stringify(data, null, 2));
 }
 
 client.db = {
