@@ -229,26 +229,23 @@ client.on('messageReactionRemove', async (reaction, user) => {
 client.on('guildMemberAdd', async (member) => {
   const guildId = member.guild.id;
   const cfg = client.db.config[guildId];
+  const { sendWelcome } = require('./commands/config/config');
 
-  // Antiraid: avatar check
+  // Antiraid checks
   const ar = client.db.antiraid[guildId];
   if (ar?.avatar?.enabled && !member.user.avatar) {
-    const action = ar.avatar.action || 'kick';
-    if (action === 'ban') await member.ban({ reason: 'Antiraid: no avatar' }).catch(() => {});
-    else await member.kick('Antiraid: no avatar').catch(() => {});
+    if (ar.avatar.action === 'ban') await member.ban({ reason: 'Antiraid: sin avatar' }).catch(() => {});
+    else await member.kick('Antiraid: sin avatar').catch(() => {});
     return;
   }
-  // Antiraid: account age
   if (ar?.age?.enabled) {
     const ageDays = (Date.now() - member.user.createdTimestamp) / 86400000;
     if (ageDays < (ar.age.threshold || 7)) {
-      const action = ar.age.action || 'kick';
-      if (action === 'ban') await member.ban({ reason: 'Antiraid: account too new' }).catch(() => {});
-      else await member.kick('Antiraid: account too new').catch(() => {});
+      if (ar.age.action === 'ban') await member.ban({ reason: 'Antiraid: cuenta nueva' }).catch(() => {});
+      else await member.kick('Antiraid: cuenta nueva').catch(() => {});
       return;
     }
   }
-  // Antiraid: mass join
   if (ar?.massjoin?.enabled) {
     const key = `massjoin-${guildId}`;
     const now = Date.now();
@@ -257,14 +254,9 @@ client.on('guildMemberAdd', async (member) => {
     joins.push(now);
     client._joinTracker.set(key, joins);
     if (joins.length >= (ar.massjoin.threshold || 5)) {
-      if (ar.massjoin.lock) {
-        member.guild.channels.cache.filter(c => c.isTextBased()).forEach(c => {
-          c.permissionOverwrites.edit(member.guild.roles.everyone, { SendMessages: false }).catch(() => {});
-        });
-      }
+      if (ar.massjoin.lock) member.guild.channels.cache.filter(c => c.isTextBased()).forEach(c => c.permissionOverwrites.edit(member.guild.roles.everyone, { SendMessages: false }).catch(() => {}));
       if (ar.massjoin.punish) {
-        const action = ar.massjoin.action || 'kick';
-        if (action === 'ban') await member.ban({ reason: 'Antiraid: mass join' }).catch(() => {});
+        if (ar.massjoin.action === 'ban') await member.ban({ reason: 'Antiraid: mass join' }).catch(() => {});
         else await member.kick('Antiraid: mass join').catch(() => {});
       }
     }
@@ -276,15 +268,23 @@ client.on('guildMemberAdd', async (member) => {
     if (role) await member.roles.add(role).catch(() => {});
   }
 
-  // Welcome message
-  if (cfg?.welcome?.channelId) {
-    const ch = member.guild.channels.cache.get(cfg.welcome.channelId);
+  // Welcome embed
+  await sendWelcome(member, client, guildId);
+
+  // Join log
+  const logCh = cfg?.logs?.join;
+  if (logCh) {
+    const ch = member.guild.channels.cache.get(logCh);
     if (ch) {
-      const msg = (cfg.welcome.message || 'Welcome {user} to **{server}**!')
-        .replace('{user}', member.toString())
-        .replace('{server}', member.guild.name)
-        .replace('{membercount}', member.guild.memberCount);
-      ch.send(msg).catch(() => {});
+      const { EmbedBuilder } = require('discord.js');
+      ch.send({ embeds: [new EmbedBuilder().setColor(0x0f0f0f)
+        .setAuthor({ name: member.user.tag, iconURL: member.user.displayAvatarURL({ dynamic: true }) })
+        .setTitle('Miembro Unido')
+        .addFields(
+          { name: 'Usuario', value: member.user.tag, inline: true },
+          { name: 'ID', value: member.id, inline: true },
+          { name: 'Cuenta Creada', value: `<t:${Math.floor(member.user.createdTimestamp / 1000)}:R>`, inline: true },
+        ).setTimestamp()] }).catch(() => {});
     }
   }
 });
@@ -302,6 +302,73 @@ client.on('guildMemberRemove', async (member) => {
         .replace('{membercount}', member.guild.memberCount);
       ch.send(msg).catch(() => {});
     }
+  }
+});
+
+client.on('guildMemberRemove', async (member) => {
+  const guildId = member.guild.id;
+  const cfg = client.db.config[guildId];
+  if (cfg?.goodbye?.channelId) {
+    const ch = member.guild.channels.cache.get(cfg.goodbye.channelId);
+    if (ch) {
+      const msg = (cfg.goodbye.message || '**{tag}** ha abandonado el servidor.')
+        .replace('{user}', member.toString())
+        .replace('{tag}', member.user.tag)
+        .replace('{server}', member.guild.name)
+        .replace('{membercount}', member.guild.memberCount);
+      const { EmbedBuilder } = require('discord.js');
+      ch.send({ embeds: [new EmbedBuilder().setColor(0x0f0f0f)
+        .setAuthor({ name: member.user.tag, iconURL: member.user.displayAvatarURL({ dynamic: true }) })
+        .setDescription(msg).setTimestamp()] }).catch(() => {});
+    }
+  }
+});
+
+// VoiceMaster button interactions
+client.on('interactionCreate', async (interaction) => {
+  if (!interaction.isButton()) return;
+  const { customId, member, guild } = interaction;
+  if (!customId.startsWith('vc_')) return;
+  const tv = client.db.tempvoice[guild.id] || {};
+  const userChannelId = Object.entries(tv).find(([, ownerId]) => ownerId === member.id)?.[0];
+  const userChannel = userChannelId ? guild.channels.cache.get(userChannelId) : null;
+  if (!userChannel) return interaction.reply({ content: 'No tienes un canal de voz activo.', ephemeral: true });
+  if (!member.voice.channel || member.voice.channelId !== userChannelId) return interaction.reply({ content: 'Debes estar en tu canal para controlarlo.', ephemeral: true });
+  if (customId === 'vc_lock') { await userChannel.permissionOverwrites.edit(guild.roles.everyone, { Connect: false }); return interaction.reply({ content: 'Canal cerrado.', ephemeral: true }); }
+  if (customId === 'vc_unlock') { await userChannel.permissionOverwrites.edit(guild.roles.everyone, { Connect: null }); return interaction.reply({ content: 'Canal abierto.', ephemeral: true }); }
+  if (customId === 'vc_hide') { await userChannel.permissionOverwrites.edit(guild.roles.everyone, { ViewChannel: false }); return interaction.reply({ content: 'Canal ocultado.', ephemeral: true }); }
+  if (customId === 'vc_show') { await userChannel.permissionOverwrites.edit(guild.roles.everyone, { ViewChannel: null }); return interaction.reply({ content: 'Canal visible.', ephemeral: true }); }
+  if (customId === 'vc_limit') {
+    await interaction.reply({ content: 'Escribe el limite de usuarios (0 = sin limite). Tienes 30 segundos.', ephemeral: true });
+    const col = interaction.channel.createMessageCollector({ filter: m => m.author.id === member.id, time: 30000, max: 1 });
+    col.on('collect', async m => { const limit = parseInt(m.content); if (!isNaN(limit) && limit >= 0 && limit <= 99) await userChannel.setUserLimit(limit); m.delete().catch(() => {}); });
+    return;
+  }
+  if (customId === 'vc_kick') {
+    const members = userChannel.members.filter(m => m.id !== member.id);
+    if (!members.size) return interaction.reply({ content: 'No hay nadie mas en tu canal.', ephemeral: true });
+    await interaction.reply({ content: `Menciona o escribe el ID del usuario a expulsar:\n${members.map(m => `${m.user.tag}`).join('\n')}`, ephemeral: true });
+    const col = interaction.channel.createMessageCollector({ filter: m => m.author.id === member.id, time: 30000, max: 1 });
+    col.on('collect', async m => { const targetId = m.mentions.members.first()?.id || m.content.trim(); const target = userChannel.members.get(targetId); if (target) await target.voice.disconnect().catch(() => {}); m.delete().catch(() => {}); });
+    return;
+  }
+  if (customId === 'vc_ban') {
+    await interaction.reply({ content: 'Menciona o escribe el ID del usuario a bloquear:', ephemeral: true });
+    const col = interaction.channel.createMessageCollector({ filter: m => m.author.id === member.id, time: 30000, max: 1 });
+    col.on('collect', async m => { const targetId = m.mentions.members.first()?.id || m.content.trim(); const target = await guild.members.fetch(targetId).catch(() => null); if (target) { await userChannel.permissionOverwrites.edit(target, { Connect: false, ViewChannel: false }); if (target.voice.channelId === userChannelId) await target.voice.disconnect().catch(() => {}); } m.delete().catch(() => {}); });
+    return;
+  }
+  if (customId === 'vc_whitelist') {
+    await interaction.reply({ content: 'Menciona o escribe el ID del usuario a agregar a la lista blanca:', ephemeral: true });
+    const col = interaction.channel.createMessageCollector({ filter: m => m.author.id === member.id, time: 30000, max: 1 });
+    col.on('collect', async m => { const targetId = m.mentions.members.first()?.id || m.content.trim(); const target = await guild.members.fetch(targetId).catch(() => null); if (target) await userChannel.permissionOverwrites.edit(target, { Connect: true, ViewChannel: true }); m.delete().catch(() => {}); });
+    return;
+  }
+  if (customId === 'vc_rename') {
+    await interaction.reply({ content: 'Escribe el nuevo nombre para tu canal:', ephemeral: true });
+    const col = interaction.channel.createMessageCollector({ filter: m => m.author.id === member.id, time: 30000, max: 1 });
+    col.on('collect', async m => { await userChannel.setName(m.content.slice(0, 100)).catch(() => {}); m.delete().catch(() => {}); });
+    return;
   }
 });
 
